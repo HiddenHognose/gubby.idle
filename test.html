@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Gubby Test Zone</title>
+<link rel="icon" type="image/png" href="sprites/favicon.png">
 <style>
   :root { --bg: #1d1a2b; --panel: #2a2640; --panel2: #353052; --text: #f1edff; --muted: #a59fc4; --accent: #7ee0a1; }
   * { box-sizing: border-box; }
@@ -115,7 +116,7 @@
 const FILES = {
   farmer: 'sprites/farmer-sheet.png', farmerJson: 'sprites/farmer-sheet.json',
   gubby: 'sprites/gubby-sheet.png', gubbyJson: 'sprites/gubby-sheet.json',
-  benderWalk: 'sprites/bender-walk-sheet.jpg', benderStand: 'sprites/bender-stand.png',
+  bonder: 'sprites/bonder.png',
   carrotPlant: 'sprites/carrot-plant.png',
 };
 const images = {};
@@ -132,11 +133,14 @@ function loadImage(src, bust) {
 const loadJson = (src, bust) => fetch(src + (bust ? `?t=${Date.now()}` : '')).then(r => r.ok ? r.json() : null).catch(() => null);
 
 async function loadAssets(bust = false) {
-  const [farmer, farmerJson, gubby, gubbyJson, benderWalk, benderStand, carrotPlant] = await Promise.all([
+  // Gubby variant sheets from sprites/generator.html (same layout as gubby-sheet.png)
+  const VARIANTS = ['don', 'cocoa', 'smoky', 'golden', 'ninja', 'lucky', 'chonk', 'ghost'];
+  const [farmer, farmerJson, gubby, gubbyJson, bonder, carrotPlant, ...variantImgs] = await Promise.all([
     loadImage(FILES.farmer, bust), loadJson(FILES.farmerJson, bust),
     loadImage(FILES.gubby, bust), loadJson(FILES.gubbyJson, bust),
-    loadImage(FILES.benderWalk, bust), loadImage(FILES.benderStand, bust),
+    loadImage(FILES.bonder, bust),
     loadImage(FILES.carrotPlant, bust),
+    ...VARIANTS.map(v => loadImage(`sprites/gubby-${v}-sheet.png`, bust)),
   ]);
   const chars = {};
 
@@ -166,20 +170,23 @@ async function loadAssets(bust = false) {
     }
     // scene behaviours pick the left/right version themselves
     const dir = { walk: ['hop_left', 'hop_right'], stand: ['idle_left', 'idle_right'] };
-    chars['Gubby'] = { scale: 1.25, foot: 62, faces: 'both', dir, anims };
-    chars['Baby gubby'] = { scale: 0.75, foot: 62, faces: 'both', dir, anims };
+    chars['Gubby'] = { scale: 1.25, foot: gubbyJson.footY || 62, faces: 'both', dir, anims };
+    chars['Baby gubby'] = { scale: 0.75, foot: gubbyJson.footY || 62, faces: 'both', dir, anims };
+    // the variants reuse the same animations, just on their own sheet
+    const withImg = (img) => Object.fromEntries(Object.entries(anims).map(([k, a]) => [k, { ...a, img }]));
+    const variant = Object.fromEntries(VARIANTS.map((v, i) => [v, variantImgs[i]]));
+    const players = { don: 'Gubby (fedora)', cocoa: 'Gubby (cocoa)', smoky: 'Gubby (smoky)' };
+    for (const [v, name] of Object.entries(players)) if (variant[v]) chars[name] = { ...chars['Gubby'], anims: withImg(variant[v]) };
+    // baby kinds, as the game draws them (BABY_KINDS): the Mob Baby wears Don Gubby's fedora, the ghost is see-through
+    const babies = { golden: ['Golden baby'], ninja: ['Ninja baby'], lucky: ['Lucky baby'], don: ['Mob baby'],
+                     chonk: ['Chonky baby'], ghost: ['Ghost baby', 0.55] };
+    for (const [v, [name, alpha]] of Object.entries(babies)) if (variant[v]) chars[name] = { ...chars['Baby gubby'], alpha, anims: withImg(variant[v]) };
   }
 
-  // Bender: the walking GIF strip, and a still image facing right.
-  if (benderWalk) {
-    chars['Bender'] = {
-      scale: 88 / 132, foot: 98, faces: 'right', noFlipWalk: true,
-      anims: {
-        walk: { img: benderWalk, fw: 132, fh: 98, row: 0, frames: [...Array(14).keys()], ms: 100 },
-        ...(benderStand ? { stand: { img: benderStand, fw: benderStand.width, fh: benderStand.height, row: 0, frames: [0], ms: 1000,
-          scale: 48 / 72 } } : {}),
-      },
-    };
+  // Bonder (the robot): one flat image facing left, used both standing and walking, drawn 72px tall.
+  if (bonder) {
+    const anim = { img: bonder, fw: bonder.width, fh: bonder.height, row: 0, frames: [0], ms: 1000, foot: bonder.height };
+    chars['Bonder'] = { scale: 72 / bonder.height, foot: bonder.height, faces: 'left', anims: { walk: anim, stand: anim } };
   }
   // Carrot plant (the Carrot Patch in the beds): six growth stages, bare dirt -> giant carrot, then pulled and
   // replanted. The game steps through them over one 1.5s toss interval, so 250ms a stage. Drawn at 3x.
@@ -212,7 +219,7 @@ const frameAt = (anim, t) => {
 // Where frame i sits in its sheet, and the row in it where the feet (or the dirt) touch the ground.
 function frameRect(anim, i, ch) {
   if (anim.rects) { const r = anim.rects[anim.frames[i]]; return { sx: r.x, sy: r.y, sw: r.w, sh: r.h, foot: r.h }; }
-  const foot = anim.foot ?? (ch && anim.img === ch.anims.walk?.img ? ch.foot : anim.fh);
+  const foot = anim.foot ?? ch?.foot ?? anim.fh;
   return { sx: anim.frames[i] * anim.fw, sy: anim.row * anim.fh, sw: anim.fw, sh: anim.fh, foot };
 }
 // the biggest frame in an animation (to size the inspector)
@@ -243,7 +250,7 @@ const BED = 60;                                             // width of the gard
 const GRASS_Y0 = TOP + PATH, GRASS_Y1 = SH - PAD;
 // planting spots: a column down the middle of each bed, alternating left and right like the game
 const BED_SLOTS = [];
-for (let y = GRASS_Y0 + 62; y <= GRASS_Y1 - 16; y += 48) for (const x of [BED / 2, SW - BED / 2]) BED_SLOTS.push({ x, y });
+for (let y = GRASS_Y0 + 76; y <= GRASS_Y1 - 14; y += 46) for (const x of [BED / 2, SW - BED / 2]) BED_SLOTS.push({ x, y });
 let actors = [];
 const rand = (a, b) => a + Math.random() * (b - a);
 
@@ -324,7 +331,7 @@ function drawScene() {
       sg.fillStyle = 'rgba(0,0,0,0.2)';
       sg.beginPath(); sg.ellipse(a.x, a.y, anim.fw * ch.scale * 0.32, 4, 0, 0, Math.PI * 2); sg.fill();
     }
-    drawFrame(sg, ch, anim, i, a.x, a.y, ch.scale, flip);
+    drawFrame(sg, ch, anim, i, a.x, a.y, ch.scale, flip, ch.alpha || 1);
     if (showFeet) { sg.fillStyle = '#ff3b6b'; sg.fillRect(Math.round(a.x) - 3, Math.round(a.y), 7, 1); }
   }
 }
